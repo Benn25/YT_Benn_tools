@@ -1,6 +1,14 @@
 (() => {
   'use strict';
 
+  // Ask the background worker for the user-origin style rules (they keep the
+  // hover-preview host visible even when an ad blocker hides it with an
+  // inline !important — see background.js).
+  try {
+    const pr = chrome.runtime.sendMessage({ type: '__byt_user_css__' });
+    if (pr && pr.catch) pr.catch(() => {});
+  } catch (_) {}
+
   const DEFAULTS = {
     playedColor:   '#afafaf',
     playedAlpha:   1,

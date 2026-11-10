@@ -1,9 +1,13 @@
 {
   "manifest_version": 3,
   "name": "Benn YT Tools",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "Persistent progress bar + hover preview unmute, seek bar, like button & wheel shortcuts for YouTube.",
-  "permissions": ["storage"],
+  "permissions": ["storage", "scripting"],
+  "host_permissions": ["*://www.youtube.com/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
   "action": {
     "default_popup": "popup.html",
     "default_title": "Benn YT Tools"

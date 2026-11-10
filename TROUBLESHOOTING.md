@@ -20,6 +20,7 @@ underneath us or two extensions disagreeing, not our code.
 
 | When | What YouTube changed | Effect on us | Handled in |
 | --- | --- | --- | --- |
+| by 2026-11-11 | Hover-preview DOM restructured again: `ytd-video-preview` state is now in classes (`ytdVideoPreviewHost/Active/Playing`), the old attributes (`active`, `playing`, `hide-player-controls`) and `#player-controls` / `#player-container-wrapper` are gone | `preview.css`'s `#player-controls` rule no longer matches anything (harmless); diagnostics must not rely on the old names | noted |
 | by 2026-11-06 (client 2.20261030) | **Mute and CC buttons are back** on hover previews (top-right, in `yt-inline-player-controls`) | Our caption enforcement undid clicks on YouTube's CC button; our forced sound does the same to its Mute button (left as is: preview sound is always on by choice) | v1.6.1 |
 | ~2026-10-08 | Started rendering its own progress bar (`yt-progress-bar` in `#player-controls`) inside hover previews again, and shows those controls itself while a preview plays (`hide-player-controls` is removed during playback) | Gave SponsorBlock a YouTube-owned element to inject into → see the watcher conflict below. Also made the preview bar clickable YouTube UI, which our click rule mistook for "opening the video" | v1.4.2, v1.5.0 |
 | ~2026-10 (present by 10-09) | While a preview plays, the preview loader watches the page with a `MutationObserver` (`childList`, `subtree`) and **deactivates** the preview on DOM changes (`deactivate → stopPlayer → cancelPlayback`) | Any extension that edits the DOM near a playing preview can kill it | v1.5.0 |
@@ -87,6 +88,40 @@ alongside this extension.
   `ytp-progress-bar` on purpose so SponsorBlock draws segments and the
   highlight marker on it. Keep that class.
 
+### AdBlock — hover previews become audio-only until refresh (v1.7.1)
+
+The user runs **AdBlock 6.52.0** and **Adblock Plus 4.50.0** (same eyeo
+engine), plus **Unhook 1.6.9**.
+
+- **Symptom:** after a while every hover preview plays sound but shows
+  nothing; a refresh fixes it.
+- **Cause (caught live with an auto-capturing recorder):** `div#video-preview`
+  — the single host YouTube reuses for *every* hover preview — had an inline
+  `display: none !important` and a `picreplacementreplaced` marker, the same
+  marker and style AdBlock put on the sponsored feed cards it hides (its
+  ad-replacement feature). Everything inside was laid out at full size
+  (648 × 364) but not drawn. Zero `stopVideo`/`pauseVideo` from us or YouTube.
+  Exactly when the host gets flagged is not known: sponsored cards are hidden
+  at page load, so it could not be reproduced on demand.
+- **Dead end, dangerous:** un-hiding the host from a script. The ad blocker
+  re-hides it on every style change; an instant un-hider (a MutationObserver
+  removing the style) and the ad blocker undid each other in an endless
+  microtask loop that **froze the tab** — it had to be killed from Brave's task
+  manager (Shift+Esc). Never fight another extension's DOM writes with
+  synchronous counter-writes.
+- **Also measured:** stylesheets declared in the manifest are author origin
+  and **lose** to an inline `!important`.
+- **Fix:** `background.js` injects `#video-preview { display: block !important }`
+  with `chrome.scripting.insertCSS({ origin: 'USER' })`. User-origin
+  `!important` outranks any author `!important`, inline included, and it changes
+  nothing in the page, so the ad blocker has nothing to react to. Verified:
+  with the ad blocker's inline hide in place the host computes to `block`, the
+  preview renders 648 × 364 with sound, and zero style mutations followed.
+  YouTube itself never hides the host with an inline style (idle host has no
+  `style` attribute), so the rule cannot fight YouTube.
+- **Alternative for the user:** keeping only one of AdBlock / Adblock Plus
+  would likely remove the cause.
+
 ### Enhancer for YouTube
 
 - No conflict confirmed. Seen in the DOM (`efyt-*` classes on the player).
@@ -96,6 +131,9 @@ alongside this extension.
 ---
 
 ## Problems and fixes
+
+### v1.7.1 — hover previews audio-only after a while
+See Conflicts → AdBlock.
 
 ### v1.7.0 — feature: shuffle and loop on by default in your own playlists
 - **Ownership:** the playlist panel's `data.isEditable` is `true` for every
@@ -277,6 +315,13 @@ Files on disk were named `.jsc` while the manifest asked for `.js`. Renamed.
   leave a recorder in a visible tab (clicks with their targets, player API
   calls with stacks, a 30 ms state sampler) and read it after they reproduce.
 - After ⟳ on the extension, refresh YouTube: tabs left open keep the old code.
+- **Intermittent bugs:** arm an auto-capture that snapshots the state the
+  moment the symptom appears (here: preview audible and advancing while its
+  box is hidden or zero-sized), have the user browse in that tab, and tell
+  them not to refresh. Check the whole ancestor chain: the culprit was the
+  top-level host, not the boxes inside it.
+- **Never** test "undo another extension's change" with a synchronous
+  MutationObserver: if that extension also reacts, the page freezes.
 - **A/B extensions:** toggle SponsorBlock / Enhancer / this extension one at a
   time in `brave://extensions` and retry the same video.
 - Check the extension's **Errors** page in `brave://extensions` after changes.

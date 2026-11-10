@@ -96,6 +96,7 @@ the same way.
 | `patcher.js` | MAIN, `document_start` | Everything needing page context: `HTMLMediaElement` prototype patches for mute/volume, preview playback rules, wheel shortcuts, captions via the player API, the like/CC buttons, InnerTube calls |
 | `content.js` | isolated, `document_idle` | Watch-page progress bar, the fallback preview seek bar, and the settings bridge to `chrome.storage` |
 | `preview.css` | — | Un-hides `#player-controls`, which YouTube hides via `ytd-video-preview[hide-player-controls]` |
+| `background.js` | service worker | Injects **user-origin** CSS (`chrome.scripting.insertCSS`, `origin: 'USER'`), the only kind of style that outranks another extension's inline `!important` — keeps the hover-preview host visible when AdBlock hides it |
 | `popup.html` / `popup.js` | — | Settings UI |
 
 The two content scripts cannot see each other's variables, so they talk over
