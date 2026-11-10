@@ -44,6 +44,15 @@ Extension lives in [`Benn_YTtools/`](Benn_YTtools). Requires Chrome/Brave 111+
 - **Preview speed** defaults to 1.5× (configurable); music previews are
   locked to 1×
 
+### Your playlists
+- When a playlist **you** created is playing, **shuffle** and **loop
+  playlist** are switched on automatically. Other people's playlists, mixes,
+  Watch later and Liked videos are left alone (YouTube's own `isEditable`
+  flag on the playlist panel decides)
+- YouTube resets loop to off on every new video, so it is re-applied on each
+- Your own clicks win: change shuffle or loop yourself and that toggle is left
+  alone for that playlist until you reload the page
+
 ### When a preview may play
 A preview plays, with sound, only while **the tab is visible and the pointer
 is over the thumbnail**. Window focus deliberately plays no part — hovering in

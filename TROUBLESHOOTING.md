@@ -97,6 +97,32 @@ alongside this extension.
 
 ## Problems and fixes
 
+### v1.7.0 — feature: shuffle and loop on by default in your own playlists
+- **Ownership:** the playlist panel's `data.isEditable` is `true` for every
+  playlist the user created (checked on all 10 of theirs, plus the old `FL`
+  favourites), absent for someone else's public playlist, and absent for
+  Watch later (`WL`) and Liked videos (`LL`). Mixes are `isInfinite`. `WL` and
+  `LL` are also excluded explicitly.
+- **Finding the toggles without labels:** loop is
+  `ytd-playlist-loop-button-renderer`, whose `currentState` cycles
+  `PLAYLIST_LOOP_STATE_NONE → ALL → ONE`; its label names the *next* action
+  ("Loop playlist" while off), so labels are useless for state. Shuffle is
+  the panel's `ytd-toggle-button-renderer` whose `data.defaultIcon.iconType`
+  is `SHUFFLE`, state in `aria-pressed`. The same panel holds **Like and
+  Dislike** toggles of the same element type — never match by element alone.
+- **YouTube resets loop to off on every new video** in the playlist (shuffle
+  survives within the page; both reset on a full reload). Hence a 500 ms
+  check that re-applies, with a 4-clicks-per-video cap.
+- **`button.click()` from a script arrived with `isTrusted === true`**
+  (measured), so the first version mistook its own clicks for the user's and
+  stopped enforcing. Own clicks are now marked with a flag set around the
+  synchronous `click()`.
+- **Respecting the user:** a real click on loop or shuffle stops enforcement
+  of that toggle for that playlist until reload. Verified: switching loop to
+  "one video" by hand was left alone.
+- Testing trap: screenshot coordinates follow the window's current size —
+  recompute them from a fresh screenshot, not from an older frame.
+
 ### v1.6.1 — impossible to turn captions off on a preview
 - **Symptom:** the user could not switch captions off, but it worked when
   Claude tested it. The two were clicking **different buttons**: YouTube had

@@ -978,4 +978,104 @@
     if (over) positionLikeBtn(likeCard); else hideLikeBtn();
   }, POLL_MS);
 
+  // ── Own playlists: shuffle and loop on by default ────────────────────────
+  // When a playlist YOU can edit is playing (YouTube's own isEditable flag on
+  // the playlist panel — true for every playlist you created, absent for
+  // other people's playlists, mixes, Watch later and Liked videos), shuffle
+  // and "loop playlist" are switched on. YouTube resets loop to off on every
+  // new video in the playlist, so the state is re-applied on each one.
+  //
+  // Your own clicks win: once you click shuffle or loop yourself in a
+  // playlist, that toggle is left alone for that playlist until the page is
+  // reloaded (the CC lesson — an enforcing loop must not undo the user).
+  // Our own clicks are told apart with a flag, not isTrusted: a script's
+  // button.click() was measured arriving as isTrusted === true.
+  //
+  // Buttons are found by structure, never by their (translated) labels:
+  // loop is ytd-playlist-loop-button-renderer with currentState
+  // NONE → ALL → ONE; shuffle is the panel toggle whose icon is SHUFFLE.
+  // The same panel also holds Like/Dislike toggles — never match those.
+  const PL_EXCLUDE = { WL: 1, LL: 1 };
+  const plPrefs = new Map();   // playlistId → what we know for this page
+  let plSelfClick = false;     // true while WE are clicking (dispatch is sync)
+
+  function plClick(b) {
+    plSelfClick = true;
+    try { b.click(); } finally { plSelfClick = false; }
+  }
+
+  function plParam(name) {
+    try { return new URLSearchParams(location.search).get(name); } catch (_) { return null; }
+  }
+
+  function plState(id) {
+    let s = plPrefs.get(id);
+    if (!s) {
+      s = { userShuffle: false, userLoop: false, lastClick: 0, clicks: 0, clicksFor: null };
+      plPrefs.set(id, s);
+    }
+    return s;
+  }
+
+  function ownPlaylistPanel(id) {
+    for (const p of document.querySelectorAll('ytd-playlist-panel-renderer')) {
+      const d = p.data;
+      if (d && d.playlistId === id) return (d.isEditable === true && !d.isInfinite) ? p : null;
+    }
+    return null;
+  }
+
+  function isShuffleToggle(el) {
+    const d = el && el.data;
+    return !!(d && d.defaultIcon && d.defaultIcon.iconType === 'SHUFFLE');
+  }
+
+  function plShuffleButton(panel) {
+    for (const t of panel.querySelectorAll('ytd-toggle-button-renderer')) {
+      if (isShuffleToggle(t)) return t.querySelector('button');
+    }
+    return null;
+  }
+
+  setInterval(() => {
+    if (location.pathname !== '/watch') return;
+    const id = plParam('list');
+    if (!id || PL_EXCLUDE[id]) return;
+    const panel = ownPlaylistPanel(id);
+    if (!panel) return;
+
+    const st  = plState(id);
+    const now = Date.now();
+    if (now - st.lastClick < 800) return;            // let the last click settle
+    const vid = plParam('v');
+    if (st.clicksFor !== vid) { st.clicksFor = vid; st.clicks = 0; }
+    if (st.clicks >= 4) return;                      // never click endlessly
+
+    if (!st.userShuffle) {
+      const b = plShuffleButton(panel);
+      if (b && b.getAttribute('aria-pressed') === 'false') {
+        plClick(b); st.lastClick = now; st.clicks++;
+        return;
+      }
+    }
+    if (!st.userLoop) {
+      const lr = panel.querySelector('ytd-playlist-loop-button-renderer');
+      const b  = lr && lr.querySelector('button');
+      if (b && lr.currentState && lr.currentState !== 'PLAYLIST_LOOP_STATE_ALL') {
+        plClick(b); st.lastClick = now; st.clicks++;
+      }
+    }
+  }, 500);
+
+  document.addEventListener('click', e => {
+    if (plSelfClick || !e.isTrusted) return;
+    const id = plParam('list');
+    if (!id) return;
+    const path = e.composedPath ? e.composedPath() : [];
+    for (const el of path) {
+      if (el.tagName === 'YTD-PLAYLIST-LOOP-BUTTON-RENDERER') { plState(id).userLoop = true; return; }
+      if (el.tagName === 'YTD-TOGGLE-BUTTON-RENDERER' && isShuffleToggle(el)) { plState(id).userShuffle = true; return; }
+    }
+  }, true);
+
 })();
