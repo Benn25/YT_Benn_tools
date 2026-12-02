@@ -309,9 +309,29 @@ Files on disk were named `.jsc` while the manifest asked for `.js`. Renamed.
     `document_start` interceptor is untested.
   - `ytd-video-preview` / `ytd-video-preview-loader` are newer components with
     no callable methods to drive a preview directly.
-  - Conclusion so far: a further gate exists in the watch page. Options left:
-    a `document_start` interceptor (uncertain), or the extension's own
-    preview player for sidebar cards.
+  - Second pass, reading YouTube's code (`default_kevlar_base` = the module
+    namespace `_`, so internals are reachable from the page, but every name
+    is minified and changes per build):
+    - Card hover → `vte(card)`: does nothing unless `qw(card)` =
+      `inlinePreviewIsEnabledForUser && !isPreviewDisabledDueToFailure &&
+      videoPreviewDataProvider()`.
+    - `inlinePreviewIsEnabledForUser` = store `_.Od` → `ui.inlinePreviewIsEnabled`
+      (action `SET_INLINE_PREVIEW_IS_ENABLED`): **true** on the watch page.
+    - Lockups get their controller from `I63({enabled, itemPlaybackModel, …})`
+      (injected as `_.rbv`, "INLINE_PLAYBACK_HOOK_TOKEN"). `enabled` =
+      `sharedUi.inlinePreviewEnabled` (action
+      `SET_SHARED_INLINE_PREVIEW_ENABLED`, dispatched by ytd-app's
+      `isInlinePreviewEnabledChanged()`): **true** on the watch page in `_.Od`.
+      The data provider needs `itemPlayback.inlinePlayerData`.
+      `X.isOn()` (concurrent inline playback) reads
+      `web_concurrent_inline_playback_mode` — empty, so off.
+    - Even so, with `itemPlayback` injected and the sidebar rebuilt from
+      scratch, hovering a sidebar card never fires
+      `yt-open-video-preview-action`. The remaining gate was not found (a
+      separate component-level store is a suspect).
+  - Verdict: option 1 (make YouTube's own preview work in the sidebar) was
+    abandoned as too deep and too fragile. The way forward is the extension's
+    own preview player for sidebar cards.
 - **Restarting stuck previews ourselves** (v1.4.3) — see v1.4.4.
 - **Overlay buttons on `document.body`** — trigger YouTube's `mouseleave`
   teardown.
