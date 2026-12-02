@@ -290,6 +290,28 @@ Files on disk were named `.jsc` while the manifest asked for `.js`. Renamed.
   SAPISID1PHASH / SAPISID3PHASH together, with and without the api key, with
   watch-page context and full `X-Youtube-Client-*` headers. Writes work, reads
   are not personalised. Do not retry without a new idea.
+- **Hover previews in the watch-page sidebar (2026-12-02, client
+  2.20261130).** YouTube shows no preview there, only an animated-thumbnail
+  overlay. Findings:
+  - Home-page cards (`lockupViewModel`) carry `itemPlayback.inlinePlayerData`
+    (with `onVisible…watchEndpoint{videoId, playerParams}`); sidebar cards do
+    not, and carry `animatedThumbnailOverlayViewModel` instead. Otherwise
+    their `contentImage` / `rendererContext` structures are the same.
+  - `web_imp_watch_hover_delay_ms = -1` is **not** a kill switch: YouTube's
+    code picks the per-page delay and falls back to `web_imp_hover_delay_ms`
+    (100) when it is negative.
+  - Tried and failed: setting that flag live; setting it then rebuilding the
+    sidebar; injecting a home card's `itemPlayback` (retargeted to each video)
+    into the sidebar data, including after emptying the sidebar so the cards
+    were rebuilt from scratch. No preview started. A late `fetch` wrapper
+    patched 2 `/youtubei/v1/next` responses but the sidebar data did not come
+    from them (YouTube likely holds its own `fetch` reference), so a
+    `document_start` interceptor is untested.
+  - `ytd-video-preview` / `ytd-video-preview-loader` are newer components with
+    no callable methods to drive a preview directly.
+  - Conclusion so far: a further gate exists in the watch page. Options left:
+    a `document_start` interceptor (uncertain), or the extension's own
+    preview player for sidebar cards.
 - **Restarting stuck previews ourselves** (v1.4.3) — see v1.4.4.
 - **Overlay buttons on `document.body`** — trigger YouTube's `mouseleave`
   teardown.
