@@ -44,6 +44,21 @@ Extension lives in [`Benn_YTtools/`](Benn_YTtools). Requires Chrome/Brave 111+
 - **Preview speed** defaults to 1.5× (configurable); music previews are
   locked to 1×
 
+### Watch-page sidebar previews
+YouTube shows no hover preview on the suggested videos to the right of a
+video. The extension plays them itself:
+- Hover a suggestion for a moment and it plays inside its thumbnail, with
+  sound, at your preview speed
+- Same controls as other previews: seek bar, `Shift`+wheel speed,
+  `Shift`+`Alt`+wheel scrub, `Ctrl` pause, `,` / `.` frame step, CC and
+  thumbs-up buttons
+- The video you are watching **pauses while you hover** a suggestion and
+  resumes when you stop hovering (only if it was playing; never after you
+  click through to the suggestion)
+- Plays in 360p: plenty for a thumbnail, and it starts faster. Your own
+  quality preference is not changed
+- Click the preview to open the video as usual
+
 ### Your playlists
 - When a playlist **you** created is playing, **shuffle** and **loop
   playlist** are switched on automatically. Other people's playlists, mixes,
@@ -93,7 +108,7 @@ the same way.
 
 | File | World | Job |
 | --- | --- | --- |
-| `patcher.js` | MAIN, `document_start` | Everything needing page context: `HTMLMediaElement` prototype patches for mute/volume, preview playback rules, wheel shortcuts, captions via the player API, the like/CC buttons, InnerTube calls |
+| `patcher.js` | MAIN, `document_start` | Everything needing page context: `HTMLMediaElement` prototype patches for mute/volume, preview playback rules, wheel shortcuts, captions via the player API, the like/CC buttons, InnerTube calls, the sidebar preview player (built with YouTube's own `yt.player.Application.create`) |
 | `content.js` | isolated, `document_idle` | Watch-page progress bar, the fallback preview seek bar, and the settings bridge to `chrome.storage` |
 | `preview.css` | — | Un-hides `#player-controls`, which YouTube hides via `ytd-video-preview[hide-player-controls]` |
 | `background.js` | service worker | Injects **user-origin** CSS (`chrome.scripting.insertCSS`, `origin: 'USER'`), the only kind of style that outranks another extension's inline `!important` — keeps the hover-preview host visible when AdBlock hides it |
@@ -173,3 +188,6 @@ These cost real debugging time — check them before assuming a bug is ours.
   it starts neutral and reflects only likes made through it in that session.
 - Captions only appear where the video actually has them (auto-generated
   count).
+- Sidebar previews do not show SponsorBlock segments or skip them (yet).
+- Videos that cannot be played inline fail silently: the thumbnail just
+  stays put.

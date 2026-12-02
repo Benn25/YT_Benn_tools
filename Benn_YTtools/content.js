@@ -153,7 +153,12 @@
   let pbarDrag = null;    // { hit, video } while the user is dragging
   let pbarHot  = false;   // pointer currently over the grab area
 
+  // The watch-page sidebar preview (patcher.js) is a player of the
+  // extension's own; it counts once it is shown (it stays at opacity 0 until
+  // the video actually plays). A detached player is not found by id.
   function previewPlayer() {
+    const sb = document.getElementById('__byt_sbplayer__');
+    if (sb && isShown(sb)) return sb;
     return document.getElementById('inline-preview-player') ||
            document.querySelector(PREV_PLAYER_SEL);
   }

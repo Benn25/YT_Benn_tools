@@ -47,6 +47,17 @@ Long-standing YouTube behaviour that shaped the design (not changes, but traps):
 - youtube.com enforces **Trusted Types** (no `innerHTML` with strings).
 - InnerTube from the page: **writes work, reads are not personalised** (see
   Dead ends).
+- **Embeds refuse youtube.com as a parent page** (Dec 2026): every
+  `youtube.com/embed/…` or `youtube-nocookie.com/embed/…` iframe inside
+  youtube.com shows "This video is unavailable, error 152-4" (onError 152).
+- The page exposes YouTube's **player factory**,
+  `yt.player.Application.create(element, {args:{}, attrs:{id}}, contextConfig)`,
+  and the context configs in `ytcfg.get('WEB_PLAYER_CONTEXT_CONFIGS')`,
+  including `…_KEVLAR_INLINE_PREVIEW`. A player made this way has the full
+  player API (`loadVideoById`, `unMute`, `getStatsForNerds`, …).
+- `setPlaybackQualityRange()` **saves** the choice as the account-wide
+  quality preference (`localStorage['yt-player-quality']`, which the main
+  player reads), and every `loadVideoById` re-reads that preference.
 
 ---
 
@@ -131,6 +142,38 @@ engine), plus **Unhook 1.6.9**.
 ---
 
 ## Problems and fixes
+
+### v1.8.0 — feature: hover previews in the watch-page sidebar
+- **Why it needed its own player:** YouTube never previews sidebar cards, and
+  making its preview work there failed (Dead ends). An `<iframe>` embed
+  failed too: error 152-4 on every video, from both embed hosts, because the
+  parent page is youtube.com.
+- **What works:** one player built with YouTube's own factory and the page's
+  inline-preview config (see the timeline facts). It is made on the first
+  hover, then moved into whichever sidebar thumbnail is hovered and handed the
+  video with `loadVideoById`. It lives in this page, so its `<video>` is
+  reachable like any other.
+- **Getting all the preview features for free:** its wrapper
+  `#__byt_sbprev__` is part of `PREV_SEL` (sound, speed, captions, stray
+  guard) and `patcher.js`'s `previewPlayer()` returns it while shown (CC
+  button, Ctrl pause). The seek bar in `content.js` uses it through its own
+  `previewPlayer()`. The player element has `pointer-events: none`, so a click
+  reaches the card's link and wheel events reach our listeners.
+- **Quality:** it loaded 720p, once 1080p60. Capped at 360p with
+  `setPlaybackQualityRange('medium','medium')` right after each
+  `loadVideoById`. That call also overwrote the user's saved quality
+  preference (720 → 360) during testing, so the saved value is now put back
+  immediately (and was restored by hand).
+- **Main video:** paused when a sidebar preview starts, resumed 0.4 s after
+  the pointer leaves (the delay avoids a burst of main-video sound when moving
+  from one suggestion to the next). Only a video we paused is resumed, and
+  never after a click through, a navigation or a hidden tab.
+- **Testing traps hit again:** twice the user's tab ran the previous version
+  — after reloading the extension, the YouTube tab must be refreshed too. And
+  YouTube's own red "watched" bar on a thumbnail looked like our seek bar
+  "appearing when the pointer leaves".
+- **Still to do:** SponsorBlock segments on sidebar previews (its overlay
+  looks for `#video-preview .ytp-progress-bar`).
 
 ### v1.7.1 — hover previews audio-only after a while
 See Conflicts → AdBlock.
@@ -330,8 +373,12 @@ Files on disk were named `.jsc` while the manifest asked for `.js`. Renamed.
       `yt-open-video-preview-action`. The remaining gate was not found (a
       separate component-level store is a suspect).
   - Verdict: option 1 (make YouTube's own preview work in the sidebar) was
-    abandoned as too deep and too fragile. The way forward is the extension's
-    own preview player for sidebar cards.
+    abandoned as too deep and too fragile. Solved in v1.8.0 with the
+    extension's own player.
+- **Embedding the video in an `<iframe>` for sidebar previews** (2026-12-02):
+  YouTube answers error 152-4 to every embed whose parent page is
+  youtube.com, on both `youtube.com/embed` and `youtube-nocookie.com/embed`.
+  Rick Astley included.
 - **Restarting stuck previews ourselves** (v1.4.3) — see v1.4.4.
 - **Overlay buttons on `document.body`** — trigger YouTube's `mouseleave`
   teardown.

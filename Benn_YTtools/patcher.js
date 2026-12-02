@@ -37,7 +37,7 @@
     const NativeMO = window.MutationObserver;
     if (!NativeMO) return;
 
-    const OWN_IDS = { __byt_like__: 1, __byt_cc__: 1, __byt_pbar__: 1, previewbar: 1 };
+    const OWN_IDS = { __byt_like__: 1, __byt_cc__: 1, __byt_pbar__: 1, __byt_sbprev__: 1, previewbar: 1 };
     // SponsorBlock's ids/classes (sponsorCategoryTooltip, sponsorSkipNotice,
     // sponsorBlockCategoryPill, sbNotInvidious, …). YouTube's own channel
     // "sponsor-button" and anything Polymer-rendered (style-scope) is excluded.
@@ -115,7 +115,7 @@
   const origVolume  = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'volume');
   const origSetAttr = Element.prototype.setAttribute;
 
-  const PREV_SEL = 'ytd-video-preview,ytd-moving-thumbnail-renderer,yt-video-attribute-view-model,#video-preview';
+  const PREV_SEL = 'ytd-video-preview,ytd-moving-thumbnail-renderer,yt-video-attribute-view-model,#video-preview,#__byt_sbprev__';
   // yt-lockup-view-model is YouTube's newer card element (playlists already
   // use it, other surfaces are migrating). Without it those cards are not
   // recognised as cards at all: the pointer looks like it is nowhere near a
@@ -440,6 +440,7 @@
   // ── Wheel shortcuts ───────────────────────────────────────────────────────
   function findPreviewVideo(e) {
     const path = e.composedPath ? e.composedPath() : [];
+    if (sbp && sbp.video && path.indexOf(sbp.wrap) !== -1) return sbp.video;
     for (const el of path) if (el && el.tagName === 'VIDEO') return el;
     for (const el of path) {
       if (el && el.querySelector) { const v = el.querySelector('video'); if (v) return v; }
@@ -491,7 +492,7 @@
         Math.round((v.playbackRate + (up ? speedStep : -speedStep)) * 100) / 100);
       v.playbackRate = newRate;
       flash(newRate.toFixed(2) + '×', e.clientX, e.clientY);
-      if (inPrev(v)) {
+      if (inPrev(v) || v.__bennSidebar) {
         previewSpeed = newRate;
         window.postMessage({ type: '__benn_yt_save__', previewSpeed: newRate }, '*');
       }
@@ -504,6 +505,7 @@
   // The preview's player element. (content.js has its own copy; the two
   // scripts run in different worlds and cannot share functions.)
   function previewPlayer() {
+    if (sbp && sbp.shown && sbPlayer) return sbPlayer.mp;    // sidebar preview
     return document.getElementById('inline-preview-player') ||
            document.querySelector('ytd-video-preview .html5-video-player, #video-preview .html5-video-player');
   }
@@ -524,6 +526,11 @@
   }
 
   function hoveredPreviewVideo() {
+    if (sbp && sbp.video && sbp.shown && ptrX >= 0) {
+      let el = null;
+      try { el = document.elementFromPoint(ptrX, ptrY); } catch (_) {}
+      if (el && sbp.card.contains(el)) return sbp.video;
+    }
     if (!pointerOverCard()) return null;
     const mp = previewPlayer();
     const v = mp && mp.querySelector('video');
@@ -1077,5 +1084,216 @@
       if (el.tagName === 'YTD-TOGGLE-BUTTON-RENDERER' && isShuffleToggle(el)) { plState(id).userShuffle = true; return; }
     }
   }, true);
+
+  // ── Hover previews in the watch-page sidebar ─────────────────────────────
+  // YouTube does not preview the cards in the watch-page sidebar, and making
+  // its own preview work there was abandoned (TROUBLESHOOTING.md, Dead ends).
+  // An <iframe> embed does not work either: YouTube refuses every embed whose
+  // parent page is youtube.com (error 152-4, also on youtube-nocookie.com).
+  //
+  // So the extension builds a player of its own with YouTube's player factory
+  // (yt.player.Application.create) and the page's inline-preview player
+  // config — the same kind of player YouTube uses for home-page previews,
+  // living in this page. One player is made on the first hover and reused:
+  // hovering a sidebar card for a moment moves it into that card's thumbnail
+  // and loads the video.
+  //
+  // Its wrapper is part of PREV_SEL, so everything written for home-page
+  // previews applies to it too: sound on once playing, the preview speed,
+  // Shift+wheel speed, Shift+Alt+wheel scrub, Ctrl pause, , . frame steps,
+  // captions, and stopping when the tab is hidden or the card is clicked.
+  // The player ignores the pointer (pointer-events:none) so a click lands on
+  // the card's own link and opens the video as usual.
+  //
+  // It plays in 360p (plenty for a thumbnail, and it starts faster), and the
+  // video you are watching is paused while you hover a sidebar card, then
+  // resumes when you stop hovering.
+  //
+  // It stays invisible until it plays, so the thumbnail is never replaced by
+  // a black loading box. It is stopped and taken out when the pointer leaves
+  // the card, the tab is hidden or the page navigates, and after 6 s without
+  // playback.
+  const SBP_ID       = '__byt_sbprev__';
+  const SBP_DELAY_MS = 350;
+  const SIDEBAR_SEL  = '#secondary, ytd-watch-next-secondary-results-renderer';
+  let sbPlayer = null;             // { wrap, mp, video } — made once, reused
+  let sbp = null;                  // the running preview
+  let sbpPending = null, sbpTimer = 0;
+
+  function sidebarCardFromEvent(e) {
+    if (location.pathname !== '/watch') return null;
+    const path = e.composedPath ? e.composedPath() : [];
+    for (const el of path) {
+      try {
+        if (el.matches && el.matches('yt-lockup-view-model, ytd-compact-video-renderer') &&
+            el.closest(SIDEBAR_SEL)) return el;
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  function makeSidebarPlayer(host) {
+    let base = null, app = null;
+    try {
+      const cfgs = window.ytcfg && window.ytcfg.get('WEB_PLAYER_CONTEXT_CONFIGS');
+      base = cfgs && cfgs.WEB_PLAYER_CONTEXT_CONFIG_ID_KEVLAR_INLINE_PREVIEW;
+      app  = window.yt && window.yt.player && window.yt.player.Application;
+    } catch (_) {}
+    if (!base || !app || typeof app.create !== 'function') return null;
+    const wrap = document.createElement('div');
+    wrap.id = SBP_ID;
+    wrap.setAttribute('style',
+      'position:absolute;inset:0;z-index:1000;overflow:hidden;border-radius:inherit;' +
+      'background:#000;opacity:0;transition:opacity 0.2s;cursor:pointer');
+    host.appendChild(wrap);
+    try {
+      app.create(wrap, { args: {}, attrs: { id: '__byt_sbplayer__' } },
+                 Object.assign({}, base, { rootElementId: '__byt_sbplayer__' }));
+    } catch (_) { wrap.remove(); return null; }
+    const mp = wrap.querySelector('.html5-video-player');
+    const video = mp && mp.querySelector('video');
+    if (!mp || !video || typeof mp.loadVideoById !== 'function') { wrap.remove(); return null; }
+    mp.style.pointerEvents = 'none';
+    video.__bennSidebar = true;
+    return { wrap, mp, video };
+  }
+
+  // ── The main video pauses while a sidebar card is hovered ──
+  // Only a video that was playing is paused, and only one we paused is
+  // resumed. The resume waits a moment so gliding from one sidebar card to
+  // the next does not let the main video blurt out sound in between. Leaving
+  // the page, hiding the tab or clicking through to a video never resumes.
+  let mainPausedByUs = false, mainResumeTimer = 0;
+
+  function mainPlayerVideo() {
+    const mp = document.getElementById('movie_player');
+    const v  = mp && mp.querySelector('video');
+    return v ? { mp, v } : null;
+  }
+
+  function pauseMainForPreview() {
+    clearTimeout(mainResumeTimer);
+    const m = mainPlayerVideo();
+    if (!m || m.v.paused || m.v.ended) return;
+    try { m.mp.pauseVideo(); } catch (_) { try { m.v.pause(); } catch (__) {} }
+    mainPausedByUs = true;
+  }
+
+  function resumeMainAfterPreview() {
+    clearTimeout(mainResumeTimer);
+    if (!mainPausedByUs) return;
+    mainResumeTimer = setTimeout(() => {
+      if (sbp || sbpPending) return;           // already on another card
+      mainPausedByUs = false;
+      if (document.hidden || location.pathname !== '/watch') return;
+      const m = mainPlayerVideo();
+      if (m && m.v.paused) {
+        try { m.mp.playVideo(); }
+        catch (_) { try { const pr = m.v.play(); if (pr && pr.catch) pr.catch(() => {}); } catch (__) {} }
+      }
+    }, 400);
+  }
+
+  function forgetMainPause() {
+    clearTimeout(mainResumeTimer);
+    mainPausedByUs = false;
+  }
+
+  // 360p. setPlaybackQualityRange also saves the choice as YouTube's quality
+  // preference (localStorage yt-player-quality, read by the main player too:
+  // measured, it went from 720 to 360), so the saved value is put back at
+  // once. It has to come after loadVideoById: every load re-reads that
+  // preference. If storage cannot be read, the cap is skipped.
+  function capSidebarQuality(mp) {
+    const K = 'yt-player-quality';
+    let saved;
+    try { saved = localStorage.getItem(K); } catch (_) { return; }
+    try { mp.setPlaybackQualityRange('medium', 'medium'); } catch (_) {}
+    try {
+      if (saved === null) localStorage.removeItem(K);
+      else localStorage.setItem(K, saved);
+    } catch (_) {}
+  }
+
+  function stopSidebarPreview(resume = true) {
+    clearTimeout(sbpTimer);
+    sbpPending = null;
+    if (resume) resumeMainAfterPreview(); else forgetMainPause();
+    if (!sbp) return;
+    sbp = null;
+    if (!sbPlayer) return;
+    try { sbPlayer.mp.mute(); sbPlayer.mp.stopVideo(); } catch (_) {}
+    sbPlayer.wrap.style.opacity = '0';
+    sbPlayer.wrap.remove();
+  }
+
+  function startSidebarPreview(card) {
+    stopSidebarPreview();
+    const id   = videoIdOf(card);
+    const host = card.querySelector('yt-thumbnail-view-model, ytd-thumbnail');
+    if (!id || !host) return;
+    if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+    if (sbPlayer) host.appendChild(sbPlayer.wrap);
+    else if (!(sbPlayer = makeSidebarPlayer(host))) return;
+    pauseMainForPreview();
+    try {
+      sbPlayer.mp.mute();                  // browsers only autoplay muted
+      sbPlayer.mp.loadVideoById({ videoId: id, startSeconds: 0 });
+    } catch (_) { stopSidebarPreview(); return; }
+    capSidebarQuality(sbPlayer.mp);
+    sbp = { card, wrap: sbPlayer.wrap, video: sbPlayer.video, shown: false, startedAt: Date.now() };
+  }
+
+  setInterval(() => {
+    if (!sbp) return;
+    if (document.hidden || location.pathname !== '/watch') { stopSidebarPreview(false); return; }
+    if (!sbp.wrap.isConnected) { stopSidebarPreview(); return; }
+    const v = sbp.video;
+    const rolling = !v.paused && !v.ended && v.currentTime > 0;
+    if (!sbp.shown) {
+      if (!rolling) {
+        if (Date.now() - sbp.startedAt > 6000) stopSidebarPreview();   // never started
+        return;
+      }
+      sbp.shown = true;
+      sbp.wrap.style.opacity = '1';
+      v.playbackRate = previewSpeed;
+    }
+    if (rolling && v.muted) {
+      try { sbPlayer.mp.unMute(); } catch (_) {}
+      if (v.muted) v.muted = false;
+      if (v.volume < 0.01) v.volume = DEFAULT_VOLUME;
+    }
+  }, 150);
+
+  document.addEventListener('mouseover', e => {
+    const card = sidebarCardFromEvent(e);
+    if (!card) return;
+    if ((sbp && sbp.card === card) || sbpPending === card) return;
+    stopSidebarPreview();
+    sbpPending = card;
+    sbpTimer = setTimeout(() => {
+      if (sbpPending !== card) return;
+      sbpPending = null;
+      startSidebarPreview(card);
+    }, SBP_DELAY_MS);
+  }, true);
+
+  document.addEventListener('mouseout', e => {
+    const card = sbp ? sbp.card : sbpPending;
+    if (!card) return;
+    const to = e.relatedTarget;
+    if (to && card.contains(to)) return;          // still inside the card
+    stopSidebarPreview();
+  }, true);
+
+  // Clicking a hovered card opens that video: the old one must stay paused.
+  document.addEventListener('click', e => {
+    const card = sbp ? sbp.card : sbpPending;
+    if (card && e.composedPath && e.composedPath().indexOf(card) !== -1) forgetMainPause();
+  }, true);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopSidebarPreview(false); });
+  document.addEventListener('yt-navigate-start', () => stopSidebarPreview(false));
+  window.addEventListener('pagehide', () => stopSidebarPreview(false));
 
 })();
