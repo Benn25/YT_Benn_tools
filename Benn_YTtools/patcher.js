@@ -1223,6 +1223,7 @@
     sbp = null;
     if (!sbPlayer) return;
     try { sbPlayer.mp.mute(); sbPlayer.mp.stopVideo(); } catch (_) {}
+    try { sbPlayer.video.pause(); } catch (_) {}   // detached <video> keeps playing otherwise
     sbPlayer.wrap.style.opacity = '0';
     sbPlayer.wrap.remove();
   }
