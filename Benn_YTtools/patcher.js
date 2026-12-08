@@ -116,6 +116,13 @@
   const origSetAttr = Element.prototype.setAttribute;
 
   const PREV_SEL = 'ytd-video-preview,ytd-moving-thumbnail-renderer,yt-video-attribute-view-model,#video-preview,#__byt_sbprev__';
+  // Never write PREV_SEL + ' video': in a selector list that qualifies only
+  // the LAST entry. When v1.8.0 appended #__byt_sbprev__, "#video-preview
+  // video" quietly became "#video-preview", and home-page previews dropped
+  // out of the poll (no sound, no stray guard) and of stopAllPreviews().
+  const underPrev = sub => PREV_SEL.split(',').map(s => s + ' ' + sub).join(',');
+  const PREV_VIDEO_SEL  = underPrev('video');
+  const PREV_PLAYER_SEL = underPrev('.html5-video-player');
   // yt-lockup-view-model is YouTube's newer card element (playlists already
   // use it, other surfaces are migrating). Without it those cards are not
   // recognised as cards at all: the pointer looks like it is nowhere near a
@@ -251,8 +258,8 @@
   // YouTube keeps previews muted so it never notices; we unmute them, so it
   // means audio from a thumbnail nobody is looking at (and a second soundtrack
   // over the video you then open). Enforce the rule ourselves: a preview may
-  // only play while the window is focused, the tab visible, and the pointer
-  // over a card or preview.
+  // only play while the tab is visible and the pointer is over its own card
+  // (YouTube's shared preview: over a card or the preview itself).
   const STRAY_GRACE_MS = 700;   // previews start playing before they are shown
 
   let ptrX = -1, ptrY = -1;
@@ -272,14 +279,33 @@
     } catch (_) { return false; }
   }
 
+  // Pointer over this particular card (our buttons count: they belong to the
+  // card they are shown on, even when floated onto document.body).
+  function pointerIn(card) {
+    if (ptrX < 0 || !card) return false;
+    let el = null;
+    try { el = document.elementFromPoint(ptrX, ptrY); } catch (_) {}
+    if (!el) return false;
+    if (card.contains(el)) return true;
+    return inCtl(el) && likeCard === card;
+  }
+
   // Focus deliberately plays no part: hovering a thumbnail in an unfocused
   // window should still play, with sound. What must hold is that the video
   // is really on screen under the pointer — and it is: document.hidden
   // covers a background tab, and Chrome/Brave also report a window that is
   // fully covered by another app as hidden (native occlusion tracking),
   // while the pointer being over the thumbnail means that spot is on top.
-  function previewsAllowed() {
-    return !document.hidden && pointerOverCard();
+  //
+  // A preview that lives inside a card (the sidebar player) belongs to that
+  // card alone. "Pointer over any card" let an old one play on, with sound,
+  // while the pointer was already on the next thumbnail. YouTube's shared
+  // home-page preview is not inside any card, so it keeps the broad rule.
+  function previewAllowedFor(v) {
+    if (document.hidden) return false;
+    let own = null;
+    try { own = v.closest(CARD_SEL); } catch (_) {}
+    return own ? pointerIn(own) : pointerOverCard();
   }
 
   // Silence is element-level only: muting through the player API would be
@@ -308,7 +334,7 @@
   }
 
   function stopAllPreviews() {
-    document.querySelectorAll(PREV_SEL + ' video').forEach(v => {
+    document.querySelectorAll(PREV_VIDEO_SEL).forEach(v => {
       if (v instanceof HTMLMediaElement && !v.paused) stopPreview(v, 1);
     });
   }
@@ -327,7 +353,7 @@
     set(val) {
       if (inPrev(this)) {
         if (val) {
-          if (!previewsAllowed() || !isPlaying(this)) {
+          if (!previewAllowedFor(this) || !isPlaying(this)) {
             // Two reasons to let YouTube's mute stand:
             //  • not allowed (unfocused / hidden / pointer elsewhere) —
             //    unmuting here and re-muting a moment later is what made
@@ -357,14 +383,14 @@
   Object.defineProperty(HTMLMediaElement.prototype, 'volume', {
     get() { return origVolume.get.call(this); },
     set(val) {
-      if (val < 0.01 && inPrev(this) && previewsAllowed()) return;
+      if (val < 0.01 && inPrev(this) && previewAllowedFor(this)) return;
       origVolume.set.call(this, val);
     }, configurable: true,
   });
 
   Element.prototype.setAttribute = function (n, v) {
     if (n === 'muted' && this instanceof HTMLVideoElement && inPrev(this) &&
-        previewsAllowed() && isPlaying(this)) return;
+        previewAllowedFor(this) && isPlaying(this)) return;
     return origSetAttr.call(this, n, v);
   };
 
@@ -375,11 +401,11 @@
   // not abort the whole poll or flood the extension's error log.
   let pollWarned = false;
   setInterval(() => {
-    const allowed = previewsAllowed();
-    document.querySelectorAll(PREV_SEL + ' video').forEach(v => {
+    document.querySelectorAll(PREV_VIDEO_SEL).forEach(v => {
       if (!(v instanceof HTMLMediaElement)) return;
       try {
         const playing = !v.paused && !v.ended;
+        const allowed = playing && previewAllowedFor(v);
         // Re-evaluate music status each cycle (self-corrects if play fired
         // before the overlay was laid out) and lock music previews to 1×.
         if (playing) {
@@ -392,10 +418,7 @@
         if (playing && !allowed) {
           mutePreview(v);
           if (!v.__bennStrayAt) v.__bennStrayAt = Date.now();
-          // While the pointer is still on the card the preview is legitimate
-          // (just unfocused) — keep it silent but leave it playing, exactly
-          // as YouTube itself would.
-          if (!pointerOverCard() && Date.now() - v.__bennStrayAt >= STRAY_GRACE_MS) {
+          if (Date.now() - v.__bennStrayAt >= STRAY_GRACE_MS) {
             v.__bennStops = (v.__bennStops || 0) + 1;
             // Retry a few times only; muted already, so no need to hammer.
             if (v.__bennStops <= 5) stopPreview(v, v.__bennStops);
@@ -440,12 +463,12 @@
   // ── Wheel shortcuts ───────────────────────────────────────────────────────
   function findPreviewVideo(e) {
     const path = e.composedPath ? e.composedPath() : [];
-    if (sbp && sbp.video && path.indexOf(sbp.wrap) !== -1) return sbp.video;
+    if (sbp && path.indexOf(sbp.card) !== -1) { const v = sidebarVideo(); if (v) return v; }
     for (const el of path) if (el && el.tagName === 'VIDEO') return el;
     for (const el of path) {
       if (el && el.querySelector) { const v = el.querySelector('video'); if (v) return v; }
     }
-    for (const v of document.querySelectorAll(PREV_SEL + ' video')) {
+    for (const v of document.querySelectorAll(PREV_VIDEO_SEL)) {
       if (!v.paused && !v.ended && v.readyState >= 2) return v;
     }
     for (const v of document.querySelectorAll('video')) {
@@ -526,10 +549,9 @@
   }
 
   function hoveredPreviewVideo() {
-    if (sbp && sbp.video && sbp.shown && ptrX >= 0) {
-      let el = null;
-      try { el = document.elementFromPoint(ptrX, ptrY); } catch (_) {}
-      if (el && sbp.card.contains(el)) return sbp.video;
+    if (sbp && sbp.shown && pointerIn(sbp.card)) {
+      const v = sidebarVideo();
+      if (v) return v;
     }
     if (!pointerOverCard()) return null;
     const mp = previewPlayer();
@@ -722,10 +744,50 @@
   // chain is overflow:visible, so nothing is clipped, and z-index keeps it on
   // top), and swallow the leave events whose relatedTarget is the button, for
   // the layouts where YouTube listens on an inner element.
+  //
+  // Swallowed leaves must be handed back once the pointer moves off the
+  // button: otherwise YouTube never learns it left, and that card stays
+  // "hovered" for good — its preview or animated thumbnail keeps playing
+  // after the pointer is gone (reproduced, v1.8.1). They are replayed during
+  // the first out-event from the button, so YouTube still gets the leave
+  // before the enter of wherever the pointer went.
+  let heldLeaves = [];
+
+  function replayHeldLeaves(e) {
+    const held = heldLeaves;
+    heldLeaves = [];
+    const to = e.relatedTarget || null;
+    for (const { type, target } of held) {
+      if (!target.isConnected) continue;
+      if (to && to.nodeType === 1 && target.contains(to)) continue;   // back inside it
+      const out  = type.endsWith('out');
+      const init = { bubbles: out, cancelable: out, composed: true, view: window,
+                     relatedTarget: to, clientX: e.clientX, clientY: e.clientY,
+                     screenX: e.screenX, screenY: e.screenY };
+      try {
+        target.dispatchEvent(type.startsWith('pointer')
+          ? new PointerEvent(type, Object.assign({ pointerId: e.pointerId || 1,
+              pointerType: e.pointerType || 'mouse', isPrimary: true }, init))
+          : new MouseEvent(type, init));
+      } catch (_) {}
+    }
+  }
+
+  function inCtl(n) {
+    try { return !!(n && n.closest && n.closest(CTL_SEL)); } catch (_) { return false; }
+  }
+
   for (const type of ['mouseout', 'mouseleave', 'pointerout', 'pointerleave']) {
     document.addEventListener(type, e => {
-      const to = e.relatedTarget;
-      if (to && to.closest && to.closest(CTL_SEL)) e.stopPropagation();
+      if (!e.isTrusted) return;                    // our own replays pass through
+      const fromCtl = inCtl(e.target);
+      if (inCtl(e.relatedTarget)) {
+        e.stopPropagation();
+        if (!fromCtl && !heldLeaves.some(h => h.type === type && h.target === e.target))
+          heldLeaves.push({ type, target: e.target });
+      } else if (fromCtl && heldLeaves.length && type.endsWith('out')) {
+        replayHeldLeaves(e);
+      }
     }, true);
   }
 
@@ -928,7 +990,7 @@
     setCaptionsChoice(!captionsOn);
     // Apply to every preview player present, not just the active one, so a
     // second preview cannot come back with the old setting.
-    document.querySelectorAll(PREV_SEL + ' .html5-video-player').forEach(mp => {
+    document.querySelectorAll(PREV_PLAYER_SEL).forEach(mp => {
       applyCaptions(mp, captionsOn);
       if (mp.querySelector) { const v = mp.querySelector('video'); if (v) v.__bennCcAt = 0; }
     });
@@ -1102,8 +1164,9 @@
   // previews applies to it too: sound on once playing, the preview speed,
   // Shift+wheel speed, Shift+Alt+wheel scrub, Ctrl pause, , . frame steps,
   // captions, and stopping when the tab is hidden or the card is clicked.
-  // The player ignores the pointer (pointer-events:none) so a click lands on
-  // the card's own link and opens the video as usual.
+  // The player and its wrapper ignore the pointer (pointer-events:none), so a
+  // click lands on the card's own link and opens the video as usual, and
+  // YouTube's own thumbnail elements keep receiving every enter/leave event.
   //
   // It plays in 360p (plenty for a thumbnail, and it starts faster), and the
   // video you are watching is paused while you hover a sidebar card, then
@@ -1144,7 +1207,7 @@
     wrap.id = SBP_ID;
     wrap.setAttribute('style',
       'position:absolute;inset:0;z-index:1000;overflow:hidden;border-radius:inherit;' +
-      'background:#000;opacity:0;transition:opacity 0.2s;cursor:pointer');
+      'background:#000;opacity:0;transition:opacity 0.2s;pointer-events:none');
     host.appendChild(wrap);
     try {
       app.create(wrap, { args: {}, attrs: { id: '__byt_sbplayer__' } },
@@ -1215,17 +1278,33 @@
     } catch (_) {}
   }
 
+  // The player's current <video>, looked up rather than remembered.
+  function sidebarVideo() {
+    return sbPlayer ? (sbPlayer.mp.querySelector('video') || sbPlayer.video) : null;
+  }
+
+  // Stop the player and take it out of the thumbnail. A detached <video>
+  // keeps playing unless paused, hence the pause on every one in the player.
+  // The wrapper is detached a moment later, never synchronously: this often
+  // runs inside the mouseout of the pointer leaving the card, and pulling that
+  // event's target out of the page right then makes Chrome skip mouseleave on
+  // every ancestor (reproduced, v1.8.1). YouTube then never learned the
+  // pointer had left, and that card's animated thumbnail kept playing.
+  function haltSidebarPlayer() {
+    const { mp, wrap } = sbPlayer;
+    try { mp.mute(); mp.stopVideo(); } catch (_) {}
+    for (const v of mp.querySelectorAll('video')) { try { v.pause(); } catch (_) {} }
+    wrap.style.opacity = '0';
+    setTimeout(() => { if (!sbp && wrap.isConnected) wrap.remove(); }, 0);
+  }
+
   function stopSidebarPreview(resume = true) {
     clearTimeout(sbpTimer);
     sbpPending = null;
     if (resume) resumeMainAfterPreview(); else forgetMainPause();
-    if (!sbp) return;
+    const was = sbp;
     sbp = null;
-    if (!sbPlayer) return;
-    try { sbPlayer.mp.mute(); sbPlayer.mp.stopVideo(); } catch (_) {}
-    try { sbPlayer.video.pause(); } catch (_) {}   // detached <video> keeps playing otherwise
-    sbPlayer.wrap.style.opacity = '0';
-    sbPlayer.wrap.remove();
+    if (sbPlayer && (was || sbPlayer.wrap.isConnected)) haltSidebarPlayer();
   }
 
   function startSidebarPreview(card) {
@@ -1237,19 +1316,22 @@
     if (sbPlayer) host.appendChild(sbPlayer.wrap);
     else if (!(sbPlayer = makeSidebarPlayer(host))) return;
     pauseMainForPreview();
+    sbp = { card, wrap: sbPlayer.wrap, shown: false, startedAt: Date.now() };
     try {
       sbPlayer.mp.mute();                  // browsers only autoplay muted
       sbPlayer.mp.loadVideoById({ videoId: id, startSeconds: 0 });
     } catch (_) { stopSidebarPreview(); return; }
     capSidebarQuality(sbPlayer.mp);
-    sbp = { card, wrap: sbPlayer.wrap, video: sbPlayer.video, shown: false, startedAt: Date.now() };
   }
 
   setInterval(() => {
     if (!sbp) return;
     if (document.hidden || location.pathname !== '/watch') { stopSidebarPreview(false); return; }
-    if (!sbp.wrap.isConnected) { stopSidebarPreview(); return; }
-    const v = sbp.video;
+    // The pointer decides, not only the mouseout: a preview must end once the
+    // pointer is off its card even if that event never came.
+    if (!sbp.wrap.isConnected || !pointerIn(sbp.card)) { stopSidebarPreview(); return; }
+    const v = sidebarVideo();
+    if (!v) return;
     const rolling = !v.paused && !v.ended && v.currentTime > 0;
     if (!sbp.shown) {
       if (!rolling) {
@@ -1260,10 +1342,12 @@
       sbp.wrap.style.opacity = '1';
       v.playbackRate = previewSpeed;
     }
-    if (rolling && v.muted) {
-      try { sbPlayer.mp.unMute(); } catch (_) {}
-      if (v.muted) v.muted = false;
-      if (v.volume < 0.01) v.volume = DEFAULT_VOLUME;
+    if (rolling) {
+      // The player too, not just the element: a player that still believes it
+      // is muted re-mutes the element on its next state change.
+      try { if (sbPlayer.mp.isMuted()) sbPlayer.mp.unMute(); } catch (_) {}
+      if (origMuted.get.call(v)) origMuted.set.call(v, false);
+      if (origVolume.get.call(v) < 0.01) origVolume.set.call(v, DEFAULT_VOLUME);
     }
   }, 150);
 
@@ -1276,7 +1360,7 @@
     sbpTimer = setTimeout(() => {
       if (sbpPending !== card) return;
       sbpPending = null;
-      startSidebarPreview(card);
+      if (pointerIn(card)) startSidebarPreview(card);
     }, SBP_DELAY_MS);
   }, true);
 

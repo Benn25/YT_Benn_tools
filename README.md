@@ -70,7 +70,7 @@ video. The extension plays them itself:
 
 ### When a preview may play
 A preview plays, with sound, only while **the tab is visible and the pointer
-is over the thumbnail**. Window focus deliberately plays no part — hovering in
+is over that video's card**. Window focus deliberately plays no part — hovering in
 an unfocused window still plays. A preview is stopped when the pointer leaves
 the card, the tab is hidden, or the window is fully covered by another app
 (Chrome reports an occluded window as hidden). Clicking a video stops every

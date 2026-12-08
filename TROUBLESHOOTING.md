@@ -143,6 +143,56 @@ engine), plus **Unhook 1.6.9**.
 
 ## Problems and fixes
 
+### v1.8.1 — previews keep playing after the pointer leaves; sometimes no sound
+- **Symptom:** previews (home page and sidebar) sometimes kept playing after
+  the pointer left, several thumbnails at once, mostly when sweeping quickly
+  from one thumbnail to the next. Sometimes a preview had no sound until the
+  pointer left and came back.
+- **Cause 1 — v1.8.0 regression:** `PREV_SEL + ' video'` qualifies only the
+  **last** entry of a selector list. v1.8.0 appended `#__byt_sbprev__` to
+  `PREV_SEL`, so `#video-preview video` became plain `#video-preview`. The
+  120 ms poll (which unmutes a preview once it plays and stops strays) and
+  `stopAllPreviews()` silently stopped seeing YouTube's preview. Sound then
+  depended on YouTube happening to re-mute a playing preview, which the
+  `muted` setter flips. Found while tracing why a mock preview never got
+  unmuted. Fix: `PREV_VIDEO_SEL` / `PREV_PLAYER_SEL`, built per entry.
+- **Cause 2 — YouTube never learned the pointer had left (two ways, both
+  ours):**
+  - The sidebar player's wrapper was removed from the page *inside* the
+    `mouseout` of the pointer leaving the card. Removing an out-event's
+    target during its dispatch makes Chrome skip `mouseleave` on every
+    ancestor (reproduced in Chromium with a minimal page). The card stayed
+    "hovered" for YouTube and its animated thumbnail kept playing.
+  - The like/CC buttons swallow leave events bound for YouTube's elements
+    (v1.2.1, so moving onto a button does not end the preview) and never
+    gave them back. Leaving the card from a button left YouTube's element
+    "hovered", so its preview stayed active.
+  - Fix: the wrapper is `pointer-events: none` and is detached on the next
+    task. Swallowed leaves are replayed (same type, same target) during the
+    first out-event from our button, unless the pointer went back inside
+    that element.
+- **Also:** a preview that lives inside a card (the sidebar player) belongs
+  to that card only; "pointer over any card" let an old one play on, with
+  sound, while the pointer was already on the next thumbnail. The sidebar
+  preview now also ends once the pointer is off its card (not only on
+  `mouseout`), does not start if the pointer left during the 350 ms delay,
+  and looks its `<video>` up instead of caching it. The earlier same-week
+  fix (pause the sidebar `<video>` before detaching it) shipped without a
+  version bump and is part of 1.8.1.
+- **How it was tested:** YouTube is unreachable from Claude's sandbox, so
+  with mocks running the real `patcher.js`. A watch page (fake player with
+  0.2–0.9 s loads, sidebar cards with YouTube-style enter/leave listeners,
+  signed in so the buttons show), swept by a randomized fast pointer:
+  before, 2–4 cards left "hovered" per sweep; after, none in 6 sweeps, and
+  every long hover audible on the right card. A home-page mock with a shared
+  preview overlay: before, leaving a card across the like button left the
+  preview playing; after, it is torn down, and moving onto the button still
+  keeps it alive. **Not yet confirmed in the real browser.**
+- **Remember:** never build a descendant selector by appending to a
+  selector list; never detach an element from inside an out-event it is
+  the target of (or contains); events withheld from the page must be handed
+  back.
+
 ### v1.8.0 — feature: hover previews in the watch-page sidebar
 - **Why it needed its own player:** YouTube never previews sidebar cards, and
   making its preview work there failed (Dead ends). An `<iframe>` embed
