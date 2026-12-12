@@ -1340,8 +1340,15 @@
       }
       sbp.shown = true;
       sbp.wrap.style.opacity = '1';
-      v.playbackRate = previewSpeed;
     }
+    // The player keeps its own speed (1×) and pushes it back onto the video
+    // from time to time, which undid Shift+wheel (1.1× → back to 1×). The
+    // wheel saves the new speed as previewSpeed, so hold the video to that.
+    // Music stays at 1×, like the guard poll above wants. Not through the
+    // player's setPlaybackRate: that may be saved as a preference, the way
+    // its quality call is.
+    const want = v.__bennMusic ? 1 : previewSpeed;
+    if (Math.abs(v.playbackRate - want) > 0.001) v.playbackRate = want;
     if (rolling) {
       // The player too, not just the element: a player that still believes it
       // is muted re-mutes the element on its next state change.

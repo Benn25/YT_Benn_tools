@@ -143,6 +143,22 @@ engine), plus **Unhook 1.6.9**.
 
 ## Problems and fixes
 
+### v1.8.2 — Shift+wheel speed on sidebar previews snapped back to 1×
+- **Symptom:** on a watch-page suggestion, Shift+wheel showed 1.1× and the
+  preview went back to 1× (and each try saved a lower preview speed, so the
+  user's default had drifted down to about 1.05×).
+- **Cause (measured):** the sidebar preview is a full YouTube player with its
+  own speed state. After the wheel, the element read 1.1× while
+  `getPlaybackRate()` still said 1, and the player pushes its own speed back
+  onto the element. Home-page previews never showed this.
+- **Fix:** the sidebar preview's 150 ms poll holds the element at
+  `previewSpeed` (1× for music, matching the guard poll). The player's
+  `setPlaybackRate` was deliberately not used: its quality call proved to
+  save an account-wide preference, so this one may too.
+- **Also found:** v1.8.1 had been pushed by another session but never pulled
+  into the D: checkout Brave loads, so the browser still ran 1.8.0. Always
+  fetch and pull before editing.
+
 ### v1.8.1 — previews keep playing after the pointer leaves; sometimes no sound
 - **Symptom:** previews (home page and sidebar) sometimes kept playing after
   the pointer left, several thumbnails at once, mostly when sweeping quickly
